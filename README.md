@@ -73,6 +73,25 @@ By looking at the graph of ranked singular values above the noise floor threshol
 
 ---
 
+## Installation
+
+```bash
+pip install git+https://github.com/cs17jjc/idkfa.git
+```
+
+```bash
+uv add git+https://github.com/cs17jjc/idkfa.git
+```
+
+### Requirements
+
+- Python >= 3.10
+- numpy >= 1.24
+- scipy >= 1.10
+- faiss-cpu >= 1.7
+
+---
+
 ## Reference To Previous Works
 
 `idkfa.kernel` implements the aNNE isolation kernel of Qin et al. (2019), which proposed Voronoi diagrams as the partitioning mechanism for the isolation kernel originally introduced by Ting, Zhu & Zhou (KDD 2018). The compact integer assignment representation follows Ting, Wells & Washio (2021). Rather than collapsing assignments into a sample-to-sample similarity matrix, IDKFA passes them directly to SVD via randomised truncated SVD (Halko, Martinsson & Tropp, 2011). The Marchenko-Pastur noise floor for heterogeneous degree data is derived using the Silverstein-Choi (1995) fixed-point equations.
