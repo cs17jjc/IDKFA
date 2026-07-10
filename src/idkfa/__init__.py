@@ -139,6 +139,7 @@ def embed(
     n_oversampling: int = 10,
     n_iter: int = 4,
     random_state: int | None = 42,
+    batch_B: np.ndarray | None = None,
 ) -> EmbeddingResult:
     """
     Co-localisation embedding via SVD of F_c = D^{-½}Φ_c.
@@ -153,6 +154,10 @@ def embed(
     n_oversampling : int        — randomised SVD oversampling (default 10)
     n_iter         : int        — power iterations (default 4)
     random_state   : int | None
+    batch_B        : (N, S) float64 | None — mean-centred batch indicator
+                      matrix (one-hot per batch, columns mean-centred). When
+                      given, removes the batch subspace from F_c before SVD:
+                      F_c^corr = (I − B(B^T B)^{-1} B^T) F_c
     """
     t   = result.n_estimators
     psi = result.max_samples
@@ -172,6 +177,7 @@ def embed(
         result.assignments, result.partition_sizes, d,
         n_components=n_req, sigma_plus=sigma_plus,
         n_oversampling=n_oversampling, n_iter=n_iter, random_state=random_state,
+        batch_B=batch_B,
     )
 
     n_signal = int((sigma > sigma_plus).sum())

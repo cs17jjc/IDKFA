@@ -119,6 +119,7 @@ def assignment_svd(
     n_oversampling: int = 10,
     n_iter: int = 4,
     random_state: int | None = 42,
+    batch_B: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Truncated SVD of F_c = D^{-½} Φ_c via randomised power iteration.
@@ -136,6 +137,10 @@ def assignment_svd(
                       by the caller.  The SVD itself always computes exactly
                       n_components components.
     n_oversampling, n_iter, random_state — randomised SVD controls
+    batch_B         : (N, S) float64 | None — mean-centred batch indicator
+                      matrix. When given, the SVD decomposes the batch-corrected
+                      F_c^corr = (I − B(B^T B)^{-1} B^T) F_c = P_B^⊥ F_c instead
+                      of F_c itself.
 
     Returns
     -------
@@ -149,6 +154,10 @@ def assignment_svd(
     d_isqrt = (1.0 / np.sqrt(degree + 1e-12)).astype(np.float64)
     col_mf  = partition_sizes.astype(np.float64) / N         # (t, ψ)
 
+    if batch_B is not None:
+        BtB_inv   = np.linalg.pinv(batch_B.T @ batch_B)   # (S, S)
+        BtBinv_Bt = BtB_inv @ batch_B.T                    # (S, N)
+
     def _matvec(v: np.ndarray) -> np.ndarray:
         """F_c @ v :  (ψt,) → (N,)"""
         v2   = v.reshape(t, psi)
@@ -156,10 +165,15 @@ def assignment_svd(
         for l in range(t):
             acc += v2[l, assignments[:, l].astype(np.int64)]
         C    = np.sum(col_mf * v2)
-        return d_isqrt * (acc - C)
+        out  = d_isqrt * (acc - C)
+        if batch_B is not None:
+            out -= batch_B @ (BtBinv_Bt @ out)   # subtract batch projection
+        return out
 
     def _rmatvec(u: np.ndarray) -> np.ndarray:
         """F_c^T @ u :  (N,) → (ψt,)"""
+        if batch_B is not None:
+            u = u - batch_B @ (BtBinv_Bt @ u)   # project u before adjoint
         w    = d_isqrt * u
         res  = np.zeros((t, psi), dtype=np.float64)
         for l in range(t):
