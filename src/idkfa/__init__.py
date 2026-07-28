@@ -137,7 +137,7 @@ def embed(
     result: KernelResult,
     n_components: int | None = None,
     n_oversampling: int = 10,
-    n_iter: int = 4,
+    n_iter: int = 2,
     random_state: int | None = 42,
 ) -> EmbeddingResult:
     """
