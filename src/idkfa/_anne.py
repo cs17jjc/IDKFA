@@ -83,28 +83,26 @@ class ANNEKernel:
                 "faiss is required for ANNEKernel: pip install faiss-cpu"
             )
 
-        X   = np.asarray(X, dtype=np.float32)
+        X   = np.ascontiguousarray(X, dtype=np.float32)
         N   = X.shape[0]
         t   = self.n_estimators
         psi = self.max_samples
 
-        # L2 distances to all unique centres: (N, n_unique)
-        dists           = faiss.pairwise_distances(
-            X, self._center_data, metric=faiss.METRIC_L2
-        )
-        partition_dists = dists[:, self._center_pos]        # (N, t, ψ)
-        nn_idx          = np.argmin(partition_dists, axis=2).astype(np.int16)
-
+        nn_idx          = np.empty((N, t), dtype=np.int16)
         partition_sizes = np.zeros((t, psi), dtype=np.int32)
-        for l in range(t):
-            counts = np.bincount(nn_idx[:, l].astype(np.int64), minlength=psi)
-            partition_sizes[l] = counts[:psi]
+        degree          = np.zeros(N, dtype=np.float64)
 
-        degree = np.zeros(N, dtype=np.float64)
+        # One partition at a time: peak allocation is (N, ψ), never (N, t, ψ).
         for l in range(t):
-            degree += partition_sizes[l, nn_idx[:, l].astype(np.int64)]
+            centers = self._center_data[self._center_pos[l]]          # (ψ, G)
+            dists   = faiss.pairwise_distances(
+                X, centers, metric=faiss.METRIC_L2
+            )                                                         # (N, ψ)
+            idx     = np.argmin(dists, axis=1)
+
+            nn_idx[:, l]       = idx
+            partition_sizes[l] = np.bincount(idx, minlength=psi)[:psi]
+            degree            += partition_sizes[l, idx]
         degree /= t
 
         return nn_idx, partition_sizes, degree
-
-
