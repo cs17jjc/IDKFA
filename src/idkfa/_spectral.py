@@ -14,6 +14,7 @@ upper edge of the Marchenko-Pastur bulk under heterogeneous row variance.
 from __future__ import annotations
 import numpy as np
 from scipy.optimize import brentq
+from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import LinearOperator
 
 
@@ -80,7 +81,7 @@ def _rsvd(
     op: LinearOperator,
     n_components: int,
     n_oversampling: int = 10,
-    n_iter: int = 4,
+    n_iter: int = 2,
     random_state: int | None = 42,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -92,17 +93,19 @@ def _rsvd(
     N, M  = op.shape
     n_req = min(n_components + n_oversampling, N, M)
 
-    # Stage A: range approximation via power iteration
-    Omega = rng.standard_normal((M, n_req))
-    Y     = np.column_stack([op.matvec(Omega[:, k]) for k in range(n_req)])
+    # Stage A: range approximation via power iteration.
+    # Re-orthonormalising each sweep prevents collapse onto the leading
+    # directions, so fewer iterations are needed (default 2 instead of 4).
+    Omega = rng.standard_normal((M, n_req)).astype(np.float32)
+    Y     = op.matmat(Omega)
     for _ in range(n_iter):
-        Z = np.column_stack([op.rmatvec(Y[:, k]) for k in range(n_req)])
-        Y = np.column_stack([op.matvec(Z[:, k]) for k in range(n_req)])
+        Q, _ = np.linalg.qr(Y)
+        Y    = op.matmat(op.rmatmat(Q))
 
     Q, _ = np.linalg.qr(Y)
 
-    # Stage B: project and decompose
-    B         = np.row_stack([op.rmatvec(Q[:, k]) for k in range(n_req)])
+    # Stage B: project and decompose (float64 for accurate singular values)
+    B         = op.rmatmat(Q).T.astype(np.float64)
     U_s, sig, _ = np.linalg.svd(B, full_matrices=False)
 
     return (Q @ U_s)[:, :n_components], sig[:n_components]
@@ -117,7 +120,7 @@ def assignment_svd(
     n_components: int,
     sigma_plus: float,
     n_oversampling: int = 10,
-    n_iter: int = 4,
+    n_iter: int = 2,
     random_state: int | None = 42,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -146,32 +149,40 @@ def assignment_svd(
     """
     N, t   = assignments.shape
     psi    = partition_sizes.shape[1]
-    d_isqrt = (1.0 / np.sqrt(degree + 1e-12)).astype(np.float64)
-    col_mf  = partition_sizes.astype(np.float64) / N         # (t, ψ)
+    d_isqrt = (1.0 / np.sqrt(degree + 1e-12)).astype(np.float32)
+    col_mf  = (partition_sizes / N).astype(np.float32)       # (t, ψ)
+    # Φ as sparse CSR, both orientations, built once.  ~8·Nt bytes each.
+    idt  = np.int32 if N * t < 2**31 else np.int64
+    ones = np.ones(N * t, dtype=np.float32)
+    Phi  = csr_matrix(
+        (ones, (np.arange(t, dtype=idt) * psi + assignments.astype(idt)).ravel(),
+         np.arange(N + 1, dtype=idt) * t), shape=(N, t * psi)
+    )
+    order = np.argsort(
+        np.ascontiguousarray(assignments.T, dtype=np.int64), axis=1, kind="stable"
+    ).astype(idt)
+    PhiT = csr_matrix(
+        (ones, order.ravel(),
+         np.concatenate([[0], np.cumsum(partition_sizes.ravel())]).astype(idt)),
+        shape=(t * psi, N)
+    )
 
-    def _matvec(v: np.ndarray) -> np.ndarray:
-        """F_c @ v :  (ψt,) → (N,)"""
-        v2   = v.reshape(t, psi)
-        acc  = np.zeros(N, dtype=np.float64)
-        for l in range(t):
-            acc += v2[l, assignments[:, l].astype(np.int64)]
-        C    = np.sum(col_mf * v2)
-        return d_isqrt * (acc - C)
+    def _matmat(V: np.ndarray) -> np.ndarray:
+        """F_c @ V :  (ψt, r) → (N, r)"""
+        return d_isqrt[:, None] * (Phi @ V - col_mf.ravel() @ V)
 
-    def _rmatvec(u: np.ndarray) -> np.ndarray:
-        """F_c^T @ u :  (N,) → (ψt,)"""
-        w    = d_isqrt * u
-        res  = np.zeros((t, psi), dtype=np.float64)
-        for l in range(t):
-            np.add.at(res[l], assignments[:, l].astype(np.int64), w)
-        res -= col_mf * w.sum()
-        return res.ravel()
+    def _rmatmat(U: np.ndarray) -> np.ndarray:
+        """F_c^T @ U :  (N, r) → (ψt, r)"""
+        W = d_isqrt[:, None] * U
+        return PhiT @ W - np.outer(col_mf.ravel(), W.sum(axis=0))
 
     op = LinearOperator(
         shape=(N, t * psi),
-        matvec=_matvec,
-        rmatvec=_rmatvec,
-        dtype=np.float64,
+        matvec=lambda v: _matmat(v.reshape(-1, 1)).ravel(),
+        rmatvec=lambda u: _rmatmat(u.reshape(-1, 1)).ravel(),
+        matmat=_matmat,
+        rmatmat=_rmatmat,
+        dtype=np.float32,
     )
 
     U, sigma = _rsvd(op, n_components, n_oversampling, n_iter, random_state)
